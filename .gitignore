@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.DS_Store
+/report.html
+# Real captures can hold private data, so only the invented one is saved.
+*.pcap
+*.pcapng
+!samples/office.pcap
