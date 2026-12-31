@@ -75,40 +75,40 @@ def alert(kind, source, target, count, events, why):
     }
 
 
-def find_port_scans(connections, kind="Port scan"):
+def find_port_scans(connections, kind="Port scan", limit=SCAN_PORTS):
     """One address tries many ports on one machine, to see which ones are open."""
     alerts = []
     groups = group_events(connections, lambda r: (r["src"], r["dst"]), lambda r: r["dport"])
     for (src, dst), events in groups.items():
         most = most_in_window(events)
-        if most >= SCAN_PORTS:
+        if most >= limit:
             total = len({port for _, port in events})
             alerts.append(alert(
                 kind, src, dst, total, events,
                 f"Tried {total} different ports on one machine, up to {most} within a minute. "
-                f"The limit is {SCAN_PORTS}.",
+                f"The limit is {limit}.",
             ))
     return alerts
 
 
-def find_host_sweeps(connections):
+def find_host_sweeps(connections, limit=SWEEP_HOSTS):
     """One address tries the same port on many machines, to find the ones that answer."""
     alerts = []
     groups = group_events(connections, lambda r: (r["src"], r["dport"]), lambda r: r["dst"])
     for (src, port), events in groups.items():
         most = most_in_window(events)
         # Browsing opens port 443 on many servers, so web ports would give false alarms.
-        if most >= SWEEP_HOSTS and port not in (80, 443):
+        if most >= limit and port not in (80, 443):
             total = len({host for _, host in events})
             alerts.append(alert(
                 "Host sweep", src, f"port {port}", total, events,
                 f"Tried port {port} on {total} different machines, up to {most} within a minute. "
-                f"The limit is {SWEEP_HOSTS}.",
+                f"The limit is {limit}.",
             ))
     return alerts
 
 
-def find_login_attacks(connections, rows):
+def find_login_attacks(connections, rows, limit=LOGIN_TRIES):
     """One address keeps opening connections to a login service, as when guessing passwords."""
     # FTP is not encrypted, so its refusals (code 530) can be read. SSH hides them.
     refused = defaultdict(int)
@@ -122,11 +122,11 @@ def find_login_attacks(connections, rows):
     groups = group_events(logins, lambda r: (r["src"], r["dst"], r["dport"]), lambda r: r["sport"])
     for (src, dst, port), events in groups.items():
         most = most_in_window(events)
-        if most >= LOGIN_TRIES:
+        if most >= limit:
             service = LOGIN_SERVICES[port]
             total = len({sport for _, sport in events})
             why = (f"Opened {total} connections to {service}, up to {most} within a minute. "
-                   f"The limit is {LOGIN_TRIES}.")
+                   f"The limit is {limit}.")
             if port == 21 and refused[(src, dst)]:
                 why += f" The server refused {refused[(src, dst)]} logins."
             elif port != 21:
@@ -135,13 +135,13 @@ def find_login_attacks(connections, rows):
     return alerts
 
 
-def detect(rows):
+def detect(rows, ports=SCAN_PORTS, hosts=SWEEP_HOSTS, logins=LOGIN_TRIES):
     """Every alert, in the order they started."""
     connections = new_connections(rows)
     alerts = (
-        find_port_scans(connections)
-        + find_port_scans(new_udp_exchanges(rows), "UDP port scan")
-        + find_host_sweeps(connections)
-        + find_login_attacks(connections, rows)
+        find_port_scans(connections, limit=ports)
+        + find_port_scans(new_udp_exchanges(rows), "UDP port scan", ports)
+        + find_host_sweeps(connections, hosts)
+        + find_login_attacks(connections, rows, logins)
     )
     return sorted(alerts, key=lambda a: a["start"])

@@ -32,6 +32,8 @@ python -m analyzer samples/office.pcap
 
 Then open `report.html`. On Windows, the activation line is `.venv\Scripts\activate`.
 
+To be stricter or more tolerant, change the limits: `--ports`, `--hosts` and `--logins`. For example, `python -m analyzer samples/office.pcap --ports 200` ignores the scan of 120 ports.
+
 Only capture traffic on a network you own or have permission to test.
 
 ## How it works
@@ -59,7 +61,6 @@ A connection attempt is a TCP packet with the SYN flag and no ACK. Counting only
 ## Next
 
 - [ ] Spot unusual DNS activity
-- [ ] Choose the limits from the command line
 
 ## How it is organised
 

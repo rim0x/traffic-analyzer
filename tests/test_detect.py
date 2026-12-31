@@ -96,3 +96,11 @@ def test_dns_answers_without_their_questions_are_not_a_scan():
 
 def test_traceroute_is_not_a_scan():
     assert kinds([udp(i * 0.1, dport=33434 + i) for i in range(90)]) == []
+
+
+def test_limits_can_be_changed():
+    ports = [syn(i, dport=1000 + i) for i in range(5)]
+    assert kinds(ports) == []
+    [item] = detect(ports, ports=5)
+    assert item["kind"] == "Port scan"
+    assert "The limit is 5." in item["why"]
