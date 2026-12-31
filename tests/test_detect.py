@@ -8,6 +8,10 @@ def syn(time, src="10.0.0.1", dst="10.0.0.2", sport=50000, dport=80, flags="S"):
             "size": 60, "flags": flags, "service": None, "ftp_code": None}
 
 
+def udp(time, src="10.0.0.1", dst="10.0.0.2", sport=50000, dport=53):
+    return {**syn(time, src, dst, sport, dport, None), "protocol": "UDP"}
+
+
 def kinds(rows):
     return [item["kind"] for item in detect(rows)]
 
@@ -69,3 +73,26 @@ def test_refused_ftp_logins_are_counted():
         rows.append({**syn(i + 0.1, "10.0.0.2", "10.0.0.1", 21, 50000 + i, "PA"), "ftp_code": "530"})
     [item] = detect(rows)
     assert f"refused {LOGIN_TRIES} logins" in item["why"]
+
+
+def test_udp_scan_starts_exactly_at_the_limit():
+    ports = [udp(i, dport=1000 + i) for i in range(SCAN_PORTS)]
+    assert kinds(ports) == ["UDP port scan"]
+    assert kinds(ports[:-1]) == []
+
+
+def test_udp_answers_are_not_a_scan():
+    # Both ports are high, so only the earlier question shows that these are answers.
+    rows = []
+    for i in range(100):
+        rows.append(udp(i, sport=50000 + i, dport=5353))
+        rows.append(udp(i + 0.1, "10.0.0.2", "10.0.0.1", 5353, 50000 + i))
+    assert kinds(rows) == []
+
+
+def test_dns_answers_without_their_questions_are_not_a_scan():
+    assert kinds([udp(i, sport=53, dport=50000 + i) for i in range(100)]) == []
+
+
+def test_traceroute_is_not_a_scan():
+    assert kinds([udp(i * 0.1, dport=33434 + i) for i in range(90)]) == []

@@ -1,4 +1,4 @@
-"""Three rules that look for suspicious behaviour. Each alert says why it was raised.
+"""Four rules that look for suspicious behaviour. Each alert says why it was raised.
 
 They all use the same idea: count how many different things one address tries
 within a minute. A person opens a few connections. A tool tries dozens.
@@ -10,6 +10,7 @@ WINDOW = 60  # seconds
 SCAN_PORTS = 15  # different ports on one machine
 SWEEP_HOSTS = 15  # different machines on one port
 LOGIN_TRIES = 10  # connections to a login service
+TRACEROUTE_PORTS = range(33434, 33535)  # traceroute tries these on purpose, to draw a route
 LOGIN_SERVICES = {21: "FTP", 22: "SSH", 23: "Telnet", 3389: "RDP"}
 
 
@@ -39,6 +40,26 @@ def new_connections(rows):
     return [row for row in rows if row["protocol"] == "TCP" and "S" in row["flags"] and "A" not in row["flags"]]
 
 
+def new_udp_exchanges(rows):
+    """The first UDP packet between two ports. UDP has no SYN flag, so answers are left out by hand.
+
+    Without this, a DNS server answering many questions would look like a scan.
+    """
+    seen = set()
+    first = []
+    for row in rows:
+        if row["protocol"] != "UDP":
+            continue
+        there = (row["src"], row["sport"], row["dst"], row["dport"])
+        back = (row["dst"], row["dport"], row["src"], row["sport"])
+        # The question may be older than the capture. An answer still goes from a low port to a high one.
+        late_answer = row["sport"] < 1024 <= row["dport"]
+        if there not in seen and back not in seen and not late_answer and row["dport"] not in TRACEROUTE_PORTS:
+            first.append(row)
+        seen.add(there)
+    return first
+
+
 def group_events(connections, key, value):
     """Puts connections with the same key together, as {key: [(time, value), ...]}."""
     groups = defaultdict(list)
@@ -54,7 +75,7 @@ def alert(kind, source, target, count, events, why):
     }
 
 
-def find_port_scans(connections):
+def find_port_scans(connections, kind="Port scan"):
     """One address tries many ports on one machine, to see which ones are open."""
     alerts = []
     groups = group_events(connections, lambda r: (r["src"], r["dst"]), lambda r: r["dport"])
@@ -63,7 +84,7 @@ def find_port_scans(connections):
         if most >= SCAN_PORTS:
             total = len({port for _, port in events})
             alerts.append(alert(
-                "Port scan", src, dst, total, events,
+                kind, src, dst, total, events,
                 f"Tried {total} different ports on one machine, up to {most} within a minute. "
                 f"The limit is {SCAN_PORTS}.",
             ))
@@ -117,5 +138,10 @@ def find_login_attacks(connections, rows):
 def detect(rows):
     """Every alert, in the order they started."""
     connections = new_connections(rows)
-    alerts = find_port_scans(connections) + find_host_sweeps(connections) + find_login_attacks(connections, rows)
+    alerts = (
+        find_port_scans(connections)
+        + find_port_scans(new_udp_exchanges(rows), "UDP port scan")
+        + find_host_sweeps(connections)
+        + find_login_attacks(connections, rows)
+    )
     return sorted(alerts, key=lambda a: a["start"])
